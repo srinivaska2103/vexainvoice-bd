@@ -104,6 +104,28 @@ const generateBackupPayload = async (business_id) => {
  */
 const ExcelJS = require('exceljs');
 
+// Fix ExcelJS upstream bug where worksheets with table relations without valid model.name throw TypeError during workbook.xlsx.load()
+try {
+  const Worksheet = require('exceljs/lib/doc/worksheet');
+  const origWorksheetModelDesc = Object.getOwnPropertyDescriptor(Worksheet.prototype, 'model');
+  if (origWorksheetModelDesc && origWorksheetModelDesc.set) {
+    Object.defineProperty(Worksheet.prototype, 'model', {
+      get: origWorksheetModelDesc.get,
+      set(value) {
+        if (value && Array.isArray(value.tables)) {
+          // Keep only tables that have a valid name and structure
+          value.tables = value.tables.filter(t => t && typeof t.name === 'string' && t.name.trim().length > 0);
+        }
+        return origWorksheetModelDesc.set.call(this, value);
+      },
+      configurable: true,
+      enumerable: false,
+    });
+  }
+} catch (patchErr) {
+  console.warn('ExcelJS table safety patch notice:', patchErr.message);
+}
+
 const generateExcelBackupWorkbook = async (business_id) => {
   const payload = await generateBackupPayload(business_id);
   const workbook = new ExcelJS.Workbook();
@@ -423,44 +445,82 @@ const initAutoDailyBackupScheduler = async () => {
 
 /**
  * Restore Business Database from uploaded Excel (.xlsx) Backup Buffer
+ * Supports:
+ * - Full Database Restore (mode === 'FULL')
+ * - Products & Inventory Only Import / Restore (mode === 'PRODUCTS_ONLY')
  */
-const restoreFromExcelWorkbook = async (buffer, business_id) => {
+const restoreFromExcelWorkbook = async (buffer, business_id, mode = 'FULL') => {
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer);
 
   const extractSheetRows = (sheetName) => {
-    const sheet = workbook.worksheets.find(s => s.name.trim().toLowerCase() === sheetName.trim().toLowerCase());
+    const sheet = workbook.worksheets.find(s => {
+      const sName = s.name.trim().toLowerCase();
+      const target = sheetName.trim().toLowerCase();
+      return sName === target || sName === target.replace(/s$/, '') || sName === `${target}s`;
+    });
     if (!sheet) return [];
     const rows = [];
     let headers = [];
+    let headerRowIdx = -1;
+
+    // Detect header row dynamically (it might not be row 1 if user pasted elsewhere)
+    sheet.eachRow((row, rowNumber) => {
+      if (headerRowIdx !== -1) return;
+      const values = row.values.slice(1).map(h => (h !== null && h !== undefined ? String(h).trim() : ''));
+      const hasKnownHeader = values.some(v => {
+        const lower = v.toLowerCase();
+        return lower === 'product name' || lower === 'item name' || lower === 'name' || lower === 'sku' || lower === 'barcode' || lower === 'category' || lower === 'category name' || lower === 'brand name' || lower === 'full name' || lower === 'company name';
+      });
+      if (hasKnownHeader || (rowNumber === 1 && values.some(Boolean))) {
+        headers = values;
+        headerRowIdx = rowNumber;
+      }
+    });
+
+    if (headerRowIdx === -1) {
+      headerRowIdx = 1;
+      const firstRow = sheet.getRow(1);
+      headers = firstRow ? firstRow.values.slice(1).map(h => (h !== null && h !== undefined ? String(h).trim() : '')) : [];
+    }
 
     sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1) {
-        headers = row.values.slice(1).map(h => (h !== null && h !== undefined ? String(h).trim() : ''));
-      } else {
-        const rowVal = row.values.slice(1);
-        const obj = {};
-        let hasData = false;
-        headers.forEach((header, idx) => {
-          if (!header) return;
-          let val = rowVal[idx];
-          if (val && typeof val === 'object' && val.text !== undefined) {
-            val = val.text;
-          } else if (val && typeof val === 'object' && val.result !== undefined) {
-            val = val.result;
-          }
-          if (val !== undefined && val !== null && val !== '') {
-            hasData = true;
-          }
-          obj[header] = val;
-        });
-        if (hasData && obj[headers[0]] !== 'No Records Available') {
-          rows.push(obj);
+      if (rowNumber <= headerRowIdx) return;
+      const rowVal = row.values.slice(1);
+      const obj = {};
+      let hasData = false;
+      headers.forEach((header, idx) => {
+        if (!header) return;
+        let val = rowVal[idx];
+        if (val && typeof val === 'object' && val.text !== undefined) {
+          val = val.text;
+        } else if (val && typeof val === 'object' && val.result !== undefined) {
+          val = val.result;
         }
+        if (val !== undefined && val !== null && val !== '') {
+          hasData = true;
+        }
+        obj[header] = val;
+      });
+      if (hasData && obj[headers[0]] !== 'No Records Available') {
+        rows.push(obj);
       }
     });
     return rows;
   };
+
+  // If mode is PRODUCTS_ONLY, or if the uploaded workbook has sheets like "Product Import", "Products", "Sheet1"
+  let productsRows = extractSheetRows('Products');
+  if (productsRows.length === 0) {
+    productsRows = extractSheetRows('Product Import');
+  }
+  if (productsRows.length === 0 && (mode === 'PRODUCTS_ONLY' || workbook.worksheets.length === 1)) {
+    // Check first sheet if named Sheet1 or anything else
+    const firstSheetName = workbook.worksheets[0]?.name;
+    if (firstSheetName) {
+      productsRows = extractSheetRows(firstSheetName);
+    }
+  }
 
   const categoriesRows = extractSheetRows('Categories');
   const brandsRows = extractSheetRows('Brands');
@@ -468,17 +528,264 @@ const restoreFromExcelWorkbook = async (buffer, business_id) => {
   const sizesRows = extractSheetRows('Sizes');
   const customersRows = extractSheetRows('Customers');
   const suppliersRows = extractSheetRows('Suppliers');
-  const productsRows = extractSheetRows('Products');
   const variantsRows = extractSheetRows('Product Variants');
   const salesRows = extractSheetRows('Sales Transactions');
   const saleItemsRows = extractSheetRows('Sale Items');
   const purchasesRows = extractSheetRows('Purchases');
   const stockRows = extractSheetRows('Current Stock');
 
+  const isProductsOnly = mode === 'PRODUCTS_ONLY';
+
   // Automatically take pre-restore safety snapshot before modifying database
   await createPreRestoreSnapshot(business_id);
 
   return await prisma.$transaction(async (tx) => {
+    const getVal = (row, ...keys) => {
+      for (const k of keys) {
+        if (row[k] !== undefined && row[k] !== null && row[k] !== '') {
+          return row[k];
+        }
+      }
+      return null;
+    };
+
+    // Helper for unit_type enum validation
+    const validUnits = ['PCS', 'DOZEN', 'BOX', 'BUNDLE', 'METER', 'KG', 'GRAM', 'ROLL', 'SET'];
+    const parseUnit = (u) => {
+      const upper = (u || '').toString().toUpperCase().trim();
+      return validUnits.includes(upper) ? upper : 'PCS';
+    };
+
+    // -------------------------------------------------------------
+    // MODE A: PRODUCTS & INVENTORY ONLY (Preserves Sales, Customers, Invoices)
+    // -------------------------------------------------------------
+    if (isProductsOnly) {
+      // 1. Fetch existing categories, brands, colors, sizes for mapping or upsert
+      const existingCats = await tx.categories.findMany({ where: { business_id } });
+      const categoryMap = new Map(existingCats.map(c => [c.name.toLowerCase().trim(), c.id]));
+
+      const existingBrands = await tx.brands.findMany({ where: { business_id } });
+      const brandMap = new Map(existingBrands.map(b => [b.name.toLowerCase().trim(), b.id]));
+
+      const existingColors = await tx.colors.findMany({ where: { business_id } });
+      const colorMap = new Map(existingColors.map(c => [c.name.toLowerCase().trim(), c.id]));
+
+      const existingSizes = await tx.sizes.findMany({ where: { business_id } });
+      const sizeMap = new Map(existingSizes.map(s => [s.name.toLowerCase().trim(), s.id]));
+
+      // Ensure categories from Categories sheet if present
+      for (const row of categoriesRows) {
+        const name = row['Category Name'] || row['Name'];
+        if (name && !categoryMap.has(String(name).toLowerCase().trim())) {
+          const cat = await tx.categories.create({ data: { business_id, name: String(name).trim() } });
+          categoryMap.set(String(name).toLowerCase().trim(), cat.id);
+        }
+      }
+
+      // Ensure brands from Brands sheet if present
+      for (const row of brandsRows) {
+        const name = row['Brand Name'] || row['Name'];
+        if (name && !brandMap.has(String(name).toLowerCase().trim())) {
+          const b = await tx.brands.create({ data: { business_id, name: String(name).trim() } });
+          brandMap.set(String(name).toLowerCase().trim(), b.id);
+        }
+      }
+
+      // 2. Upsert Products
+      const productMap = new Map();
+      let importedProductsCount = 0;
+
+      for (const row of productsRows) {
+        const name = getVal(row, 'Product Name', 'product_name', 'name', 'Name', 'Item Name', 'Item');
+        if (name) {
+          const cleanName = String(name).trim();
+          const catName = getVal(row, 'Category', 'category', 'Category Name');
+          const brandName = getVal(row, 'Brand', 'brand', 'Brand Name');
+
+          let category_id = null;
+          if (catName) {
+            const cleanCat = String(catName).toLowerCase().trim();
+            if (!categoryMap.has(cleanCat)) {
+              const newCat = await tx.categories.create({ data: { business_id, name: String(catName).trim() } });
+              categoryMap.set(cleanCat, newCat.id);
+            }
+            category_id = categoryMap.get(cleanCat);
+          }
+
+          let brand_id = null;
+          if (brandName) {
+            const cleanBrand = String(brandName).toLowerCase().trim();
+            if (!brandMap.has(cleanBrand)) {
+              const newB = await tx.brands.create({ data: { business_id, name: String(brandName).trim() } });
+              brandMap.set(cleanBrand, newB.id);
+            }
+            brand_id = brandMap.get(cleanBrand);
+          }
+
+          const openingStockQty = parseFloat(getVal(row, 'Opening Stock', 'opening_stock', 'Stock', 'Quantity', 'Qty') || 0);
+          const sku = getVal(row, 'SKU', 'sku', 'Item Code') ? String(getVal(row, 'SKU', 'sku', 'Item Code')).trim() : null;
+          const barcode = getVal(row, 'Barcode', 'barcode', 'Bar Code') ? String(getVal(row, 'Barcode', 'barcode', 'Bar Code')).trim() : null;
+
+          // Check if product already exists by SKU or barcode, or by exact name
+          const existingProd = await tx.products.findFirst({
+            where: {
+              business_id,
+              OR: [
+                ...(sku ? [{ sku: { equals: sku, mode: 'insensitive' } }] : []),
+                ...(barcode ? [{ barcode: { equals: barcode, mode: 'insensitive' } }] : []),
+                { name: { equals: cleanName, mode: 'insensitive' } }
+              ]
+            }
+          });
+
+          let prod;
+          if (existingProd) {
+            prod = await tx.products.update({
+              where: { id: existingProd.id },
+              data: {
+                is_active: true,
+                category_id: category_id || existingProd.category_id,
+                brand_id: brand_id || existingProd.brand_id,
+                unit: parseUnit(getVal(row, 'Unit', 'unit') || existingProd.unit),
+                hsn_code: getVal(row, 'HSN Code', 'hsn_code', 'HSN') ? String(getVal(row, 'HSN Code', 'hsn_code', 'HSN')).trim() : existingProd.hsn_code,
+                gst_percentage: parseFloat(getVal(row, 'GST Rate (%)', 'GST Rate', 'gst_percentage', 'GST') ?? existingProd.gst_percentage),
+                sku: sku || existingProd.sku,
+                barcode: barcode || existingProd.barcode,
+                purchase_price: parseFloat(getVal(row, 'Purchase Price (₹)', 'Purchase Price', 'purchase_price') ?? existingProd.purchase_price),
+                retail_price: parseFloat(getVal(row, 'Retail Price (₹)', 'Retail Price', 'retail_price') ?? existingProd.retail_price),
+                wholesale_price: parseFloat(getVal(row, 'Wholesale Price (₹)', 'Wholesale Price', 'wholesale_price') ?? existingProd.wholesale_price),
+                dealer_price: parseFloat(getVal(row, 'Dealer Price (₹)', 'Dealer Price', 'dealer_price') ?? existingProd.dealer_price)
+              }
+            });
+
+            // Update Stock if specified
+            if (openingStockQty > 0) {
+              const existingStock = await tx.product_stock.findFirst({
+                where: { business_id, product_id: prod.id, variant_id: null }
+              });
+              if (existingStock) {
+                await tx.product_stock.update({
+                  where: { id: existingStock.id },
+                  data: { quantity: openingStockQty }
+                });
+              } else {
+                await tx.product_stock.create({
+                  data: { business_id, product_id: prod.id, variant_id: null, quantity: openingStockQty }
+                });
+              }
+            }
+          } else {
+            prod = await tx.products.create({
+              data: {
+                business_id,
+                name: cleanName,
+                category_id,
+                brand_id,
+                unit: parseUnit(getVal(row, 'Unit', 'unit')),
+                hsn_code: getVal(row, 'HSN Code', 'hsn_code', 'HSN') ? String(getVal(row, 'HSN Code', 'hsn_code', 'HSN')).trim() : null,
+                gst_percentage: parseFloat(getVal(row, 'GST Rate (%)', 'GST Rate', 'gst_percentage', 'GST') || 0),
+                sku,
+                barcode,
+                purchase_price: parseFloat(getVal(row, 'Purchase Price (₹)', 'Purchase Price', 'purchase_price') || 0),
+                retail_price: parseFloat(getVal(row, 'Retail Price (₹)', 'Retail Price', 'retail_price') || 0),
+                wholesale_price: parseFloat(getVal(row, 'Wholesale Price (₹)', 'Wholesale Price', 'wholesale_price') || 0),
+                dealer_price: parseFloat(getVal(row, 'Dealer Price (₹)', 'Dealer Price', 'dealer_price') || 0),
+                has_variants: String(getVal(row, 'Has Variants', 'has_variants')).toLowerCase() === 'yes' || getVal(row, 'Has Variants', 'has_variants') === true
+              }
+            });
+
+            await tx.product_stock.create({
+              data: {
+                business_id,
+                product_id: prod.id,
+                variant_id: null,
+                quantity: openingStockQty
+              }
+            });
+          }
+
+          productMap.set(cleanName.toLowerCase(), prod.id);
+          importedProductsCount++;
+        }
+      }
+
+      // 3. Process Product Variants if sheet exists
+      let importedVariantsCount = 0;
+      for (const row of variantsRows) {
+        const prodName = getVal(row, 'Product Name', 'product_name');
+        const product_id = prodName ? productMap.get(String(prodName).toLowerCase().trim()) : null;
+        if (product_id) {
+          const colorName = getVal(row, 'Color', 'color');
+          const sizeName = getVal(row, 'Size', 'size');
+          
+          let color_id = null;
+          if (colorName) {
+            const cleanC = String(colorName).toLowerCase().trim();
+            if (!colorMap.has(cleanC)) {
+              const newC = await tx.colors.create({ data: { business_id, name: String(colorName).trim() } });
+              colorMap.set(cleanC, newC.id);
+            }
+            color_id = colorMap.get(cleanC);
+          }
+
+          let size_id = null;
+          if (sizeName) {
+            const cleanS = String(sizeName).toLowerCase().trim();
+            if (!sizeMap.has(cleanS)) {
+              const newS = await tx.sizes.create({ data: { business_id, name: String(sizeName).trim() } });
+              sizeMap.set(cleanS, newS.id);
+            }
+            size_id = sizeMap.get(cleanS);
+          }
+
+          const vSku = getVal(row, 'SKU', 'sku') ? String(getVal(row, 'SKU', 'sku')).trim() : null;
+          const vBarcode = getVal(row, 'Barcode', 'barcode') ? String(getVal(row, 'Barcode', 'barcode')).trim() : null;
+          const vName = getVal(row, 'Variant Name', 'variant_name') ? String(getVal(row, 'Variant Name', 'variant_name')).trim() : `${prodName} ${colorName || ''} ${sizeName || ''}`.trim();
+
+          const existingVar = vSku ? await tx.product_variants.findFirst({ where: { product_id, sku: vSku } }) : null;
+          if (existingVar) {
+            await tx.product_variants.update({
+              where: { id: existingVar.id },
+              data: {
+                variant_name: vName,
+                color_id: color_id || existingVar.color_id,
+                size_id: size_id || existingVar.size_id,
+                barcode: vBarcode || existingVar.barcode,
+                retail_price: parseFloat(getVal(row, 'Retail Price (₹)', 'retail_price') ?? existingVar.retail_price)
+              }
+            });
+          } else {
+            await tx.product_variants.create({
+              data: {
+                product_id,
+                variant_name: vName,
+                color_id,
+                size_id,
+                sku: vSku,
+                barcode: vBarcode,
+                retail_price: parseFloat(getVal(row, 'Retail Price (₹)', 'retail_price') || 0)
+              }
+            });
+          }
+          importedVariantsCount++;
+        }
+      }
+
+      return {
+        restored: true,
+        mode: 'PRODUCTS_ONLY',
+        summary: {
+          products: importedProductsCount,
+          variants: importedVariantsCount,
+          categories: categoryMap.size,
+          brands: brandMap.size
+        }
+      };
+    }
+
+    // -------------------------------------------------------------
+    // MODE B: FULL SYSTEM RESTORE
+    // -------------------------------------------------------------
     // 1. Clean existing records in reverse-dependency order
     await tx.stock_transactions.deleteMany({ where: { business_id } });
     await tx.customer_payments.deleteMany({ where: { business_id } });
@@ -573,22 +880,6 @@ const restoreFromExcelWorkbook = async (buffer, business_id) => {
         supplierMap.set(String(name).trim(), sup.id);
       }
     }
-
-    const getVal = (row, ...keys) => {
-      for (const k of keys) {
-        if (row[k] !== undefined && row[k] !== null && row[k] !== '') {
-          return row[k];
-        }
-      }
-      return null;
-    };
-
-    // Helper for unit_type enum validation
-    const validUnits = ['PCS', 'DOZEN', 'BOX', 'BUNDLE', 'METER', 'KG', 'GRAM', 'ROLL', 'SET'];
-    const parseUnit = (u) => {
-      const upper = (u || '').toString().toUpperCase().trim();
-      return validUnits.includes(upper) ? upper : 'PCS';
-    };
 
     // 3. Products
     const productMap = new Map();
@@ -767,6 +1058,7 @@ const restoreFromExcelWorkbook = async (buffer, business_id) => {
 
     return {
       restored: true,
+      mode: 'FULL',
       summary: {
         categories: categoriesRows.length,
         brands: brandsRows.length,

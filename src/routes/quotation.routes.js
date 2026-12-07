@@ -3,10 +3,11 @@ const router = express.Router();
 const quotationController = require('../controllers/quotation.controller');
 const { authenticate } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
-const { requireActiveSubscription } = require('../middleware/subscription.middleware');
+const { requireActiveSubscription, requirePlanFeature } = require('../middleware/subscription.middleware');
 
 router.use(authenticate);
 router.use(requireActiveSubscription);
+router.use(requirePlanFeature('hasQuotations', 'STANDARD'));
 
 router.get('/', authorize('ADMIN', 'MANAGER', 'BILLING_STAFF', 'ACCOUNTANT', 'quotations.view'), quotationController.getQuotations);
 router.get('/metrics', authorize('ADMIN', 'MANAGER', 'BILLING_STAFF', 'ACCOUNTANT', 'quotations.view'), quotationController.getQuotationMetrics);

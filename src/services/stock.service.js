@@ -113,8 +113,10 @@ const getCurrentStock = async (business_id, queryParams = {}) => {
       realStock = formattedVariants.reduce((sum, v) => sum + Number(v.quantity || 0), 0);
     } else {
       const txQty = txByProduct.get(p.id) || 0;
-      const initPStock = Number(p.opening_stock || 0);
-      realStock = hasOpeningTx ? txQty : (initPStock + txQty);
+      const directStockQty = (p.product_stock && p.product_stock.length > 0)
+        ? p.product_stock.reduce((sum, s) => sum + Number(s.quantity || 0), 0)
+        : Number(p.opening_stock || 0);
+      realStock = hasOpeningTx ? txQty : (directStockQty + txQty);
     }
 
     return {

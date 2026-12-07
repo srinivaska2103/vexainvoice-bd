@@ -34,7 +34,21 @@ class WhatsAppTemplateService {
   /**
    * Internal dispatcher to Meta WhatsApp Cloud API
    */
-  static async sendMetaTemplateMessage({ to, templateName, languageCode = 'en', bodyParameters = [], headerParameters = null }) {
+  static async sendMetaTemplateMessage({ to, templateName, languageCode = 'en', bodyParameters = [], headerParameters = null, eventType = null }) {
+    const BLOCKED_SUBSCRIPTION_EVENTS = new Set([
+      'SUBSCRIPTION_PLAN_SELECTED',
+      'SUBSCRIPTION_PAYMENT_INITIATED',
+      'SUBSCRIPTION_PAYMENT_SUCCESS',
+      'SUBSCRIPTION_PAYMENT_FAILED',
+      'SUBSCRIPTION_RENEWED',
+      'SUBSCRIPTION_EXPIRED',
+      'SUBSCRIPTION_CANCELLED'
+    ]);
+    if (eventType && BLOCKED_SUBSCRIPTION_EVENTS.has(String(eventType).toUpperCase())) {
+      console.warn(`[WHATSAPP GUARD] Blocked subscription event '${eventType}' from dispatching template '${templateName}'.`);
+      return { blocked: true, reason: 'SUBSCRIPTION_EVENTS_BLOCKED' };
+    }
+
     const config = this.getMetaConfig();
     if (!config.accessToken || !config.phoneNumberId) {
       throw new Error('Meta WhatsApp Cloud API credentials are not configured in environment variables');

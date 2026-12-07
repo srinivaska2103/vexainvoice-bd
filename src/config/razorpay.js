@@ -108,9 +108,15 @@ const verifySubscriptionSignature = ({ razorpay_payment_id, subscription_id, raz
 };
 
 /**
- * Ensure Razorpay recurring monthly plan exists (₹599 / month)
+ * Ensure Razorpay recurring plan exists (supports monthly & yearly intervals)
  */
-const ensureRazorpayPlan = async ({ planId = null, amountInPaise = 59900, name = 'VEXA Invoice Monthly' } = {}) => {
+const ensureRazorpayPlan = async ({
+  planId = null,
+  amountInPaise = 19900,
+  name = 'VEXA Basic',
+  period = 'monthly',
+  interval = 1
+} = {}) => {
   const rzp = getRazorpayInstance();
 
   // If specific plan_id provided in env or DB, check it
@@ -123,9 +129,9 @@ const ensureRazorpayPlan = async ({ planId = null, amountInPaise = 59900, name =
 
   // Search existing plans
   try {
-    const plansList = await rzp.plans.all({ count: 20 });
+    const plansList = await rzp.plans.all({ count: 50 });
     const existing = plansList.items?.find(
-      p => p.item && p.item.amount === amountInPaise && p.period === 'monthly' && p.interval === 1
+      p => p.item && p.item.amount === amountInPaise && p.period === period && p.interval === interval
     );
     if (existing) {
       return existing;
@@ -136,13 +142,13 @@ const ensureRazorpayPlan = async ({ planId = null, amountInPaise = 59900, name =
 
   // Create new plan
   return await rzp.plans.create({
-    period: 'monthly',
-    interval: 1,
+    period,
+    interval,
     item: {
       name,
       amount: amountInPaise,
       currency: 'INR',
-      description: 'Monthly SaaS recurring billing for VEXA Invoice'
+      description: `${period === 'yearly' ? 'Annual' : 'Monthly'} SaaS recurring billing for VEXA Invoice`
     }
   });
 };

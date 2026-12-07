@@ -21,7 +21,9 @@ const requireGrowthOrLifetimeEntitlement = async (req, res, next) => {
     if (!entitlement.allowed) {
       return res.status(403).json({
         success: false,
-        message: 'Access to Customer Orders requires the Growth (₹999/mo) or Lifetime Plan. Please upgrade in Subscription & Billing.',
+        code: 'PLAN_UPGRADE_REQUIRED',
+        requiredPlan: 'PREMIUM',
+        message: 'Access to Customer Orders requires the VEXA Premium Plan (₹699/mo) or Lifetime Plan. Please upgrade in Subscription & Billing.',
         locked: true
       });
     }

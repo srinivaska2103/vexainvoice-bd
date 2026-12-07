@@ -65,7 +65,7 @@ const getSubscriptionEmailTemplate = ({ title, preheader, contentHtml, ctaText =
           <a href="${ctaUrl}" class="cta-btn">${ctaText}</a>
         </div>
         <p class="p" style="font-size: 12px; color: #94a3b8; margin-top: 15px; text-align: center;">
-          If you have any questions or require assistance, please contact us at support@vexatech.in.
+          If you have any questions or require assistance, please contact us at vexatech.connect@gmail.com.
         </p>
       </div>
       <div class="footer">

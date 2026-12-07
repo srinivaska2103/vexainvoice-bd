@@ -70,8 +70,8 @@ const requireActiveSubscription = async (req, res, next) => {
         message: evaluation.reason || 'Active subscription required to access this resource.',
         data: {
           subscription_status: evaluation.status,
-          plan: 'VEXA Invoice Monthly',
-          price: 599.00,
+          plan: 'VEXA Basic',
+          price: 199.00,
           currency: 'INR',
           days_remaining: evaluation.daysRemaining || 0,
           grace_period_active: evaluation.gracePeriodActive || false
@@ -86,4 +86,33 @@ const requireActiveSubscription = async (req, res, next) => {
   }
 };
 
-module.exports = { requireActiveSubscription };
+/**
+ * Middleware: Require a specific plan feature entitlement
+ * Returns 403 PLAN_UPGRADE_REQUIRED if the company's active plan does not include the feature.
+ */
+const requirePlanFeature = (featureKey, requiredPlan = 'STANDARD') => {
+  return (req, res, next) => {
+    const evalStatus = req.subscriptionStatus;
+    if (!evalStatus || !evalStatus.allowed) {
+      return res.status(402).json({
+        success: false,
+        error_code: 'SUBSCRIPTION_REQUIRED',
+        message: evalStatus?.reason || 'Active subscription required to access this feature.'
+      });
+    }
+
+    const features = evalStatus.features || {};
+    if (!features[featureKey]) {
+      return res.status(403).json({
+        success: false,
+        code: 'PLAN_UPGRADE_REQUIRED',
+        message: `This feature requires the ${requiredPlan} plan.`,
+        requiredPlan
+      });
+    }
+
+    next();
+  };
+};
+
+module.exports = { requireActiveSubscription, requirePlanFeature };

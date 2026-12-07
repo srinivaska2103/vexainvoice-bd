@@ -520,7 +520,7 @@ const faqsData = [
     category: 'Account & Technical Support',
     question: 'How do I contact VEXA TECH emergency technical support?',
     slug: 'how-do-i-contact-vexa-tech-emergency-technical-support',
-    answer: 'For emergency outages or critical payment issues, raise an "Urgent" priority ticket from your dashboard for high-priority dispatch, or email support@vexatech.in. Urgent tickets trigger automated alerts directly to our on-call engineering team.',
+    answer: 'For emergency outages or critical payment issues, raise an "Urgent" priority ticket from your dashboard for high-priority dispatch, or email vexatech.connect@gmail.com. Urgent tickets trigger automated alerts directly to our on-call engineering team.',
     sort_order: 68
   }
 ];

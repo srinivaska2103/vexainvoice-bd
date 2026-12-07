@@ -135,21 +135,26 @@ const restoreBackup = async (req, res, next) => {
   try {
     const business_id = req.user.business_id;
     const backupData = req.body || {};
+    const mode = backupData.mode === 'PRODUCTS_ONLY' ? 'PRODUCTS_ONLY' : 'FULL';
 
     if (backupData.fileBase64) {
       const backupService = require('../services/backup.service');
       const buffer = Buffer.from(backupData.fileBase64, 'base64');
-      const result = await backupService.restoreFromExcelWorkbook(buffer, business_id);
+      const result = await backupService.restoreFromExcelWorkbook(buffer, business_id, mode);
 
       await logAudit({
         business_id,
         user_id: req.user.id,
-        action: 'DATABASE_RESTORED_FROM_EXCEL',
+        action: mode === 'PRODUCTS_ONLY' ? 'PRODUCTS_IMPORTED_FROM_EXCEL' : 'DATABASE_RESTORED_FROM_EXCEL',
         module: 'SETTINGS',
-        new_data: { restored_at: new Date().toISOString(), summary: result.summary }
+        new_data: { restored_at: new Date().toISOString(), mode, summary: result.summary }
       });
 
-      return sendSuccess(res, 'Database backup restored successfully from Excel file', result);
+      const message = mode === 'PRODUCTS_ONLY' 
+        ? 'Products and inventory imported successfully from Excel file'
+        : 'Database backup restored successfully from Excel file';
+
+      return sendSuccess(res, message, result);
     }
 
     if (!backupData || !backupData.app || !backupData.data) {

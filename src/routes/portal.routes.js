@@ -168,43 +168,69 @@ router.get('/:shopSlug/info', requireGrowthOrLifetimePortal, async (req, res) =>
 
 /**
  * POST /api/portal/:shopSlug/auth/login
- * Customer secure sign in via registered Phone or Email
- * If customer does not yet exist, provides an automatic seamless registration option.
+ * Customer secure sign in via registered Phone number, Full Name, and Security PIN
  */
 router.post('/:shopSlug/auth/login', requireGrowthOrLifetimePortal, async (req, res, next) => {
   try {
     const business = req.portalBusiness;
-    const { identifier, name } = req.body || {};
+    const { identifier, phone: rawPhone, name, pin } = req.body || {};
 
-    if (!identifier || !String(identifier).trim()) {
-      return sendError(res, 'Please enter your registered phone number or email address.', 400);
+    const cleanInput = String(rawPhone || identifier || '').trim();
+    if (!cleanInput) {
+      return sendError(res, 'Please enter your phone number.', 400);
     }
 
-    const cleanIdentifier = String(identifier).trim();
-    const isEmail = cleanIdentifier.includes('@');
-    const isPhone = /^[0-9+ -]{7,15}$/.test(cleanIdentifier);
+    const cleanPin = pin ? String(pin).trim() : '';
+    if (!cleanPin || cleanPin.length < 4) {
+      return sendError(res, 'Please enter a 4-digit security PIN.', 400);
+    }
+
+    const isEmail = cleanInput.includes('@');
+    const isPhone = /^[0-9+ -]{7,15}$/.test(cleanInput);
+    const standardPhone = isPhone ? cleanInput.replace(/[^0-9]/g, '').slice(-10) : null;
 
     let customer = await prisma.customers.findFirst({
       where: {
         business_id: business.id,
         OR: [
-          isEmail ? { email: { equals: cleanIdentifier, mode: 'insensitive' } } : undefined,
-          isPhone ? { phone: cleanIdentifier.replace(/[^0-9]/g, '').slice(-10) } : undefined,
-          { phone: cleanIdentifier }
+          standardPhone ? { phone: standardPhone } : undefined,
+          isEmail ? { email: { equals: cleanInput, mode: 'insensitive' } } : undefined,
+          { phone: cleanInput }
         ].filter(Boolean)
       }
     });
 
-    // If customer doesn't exist yet, register them seamlessly under this business
-    if (!customer) {
+    if (customer) {
+      // If customer has a set PIN, verify it
+      if (customer.portal_pin) {
+        if (customer.portal_pin !== cleanPin) {
+          return sendError(res, 'Incorrect Security PIN. Please verify and try again.', 401);
+        }
+      } else {
+        // First-time setting PIN for existing customer
+        customer = await prisma.customers.update({
+          where: { id: customer.id },
+          data: {
+            portal_pin: cleanPin,
+            name: name && name.trim() ? name.trim() : customer.name
+          }
+        });
+      }
+    } else {
+      // New Customer registration with Phone, Name, and PIN
+      if (!name || !name.trim()) {
+        return sendError(res, 'Please provide your Full Name to complete registration.', 400);
+      }
+
       const custCode = `CUST-${Date.now().toString().slice(-4)}`;
       customer = await prisma.customers.create({
         data: {
           business_id: business.id,
           customer_code: custCode,
-          name: name ? name.trim() : (isPhone ? `Customer ${cleanIdentifier.slice(-4)}` : cleanIdentifier.split('@')[0]),
-          phone: isPhone ? cleanIdentifier.replace(/[^0-9]/g, '').slice(-10) : null,
-          email: isEmail ? cleanIdentifier.toLowerCase() : null,
+          name: name.trim(),
+          phone: standardPhone || cleanInput,
+          email: isEmail ? cleanInput.toLowerCase() : null,
+          portal_pin: cleanPin,
           customer_type: 'RETAIL',
           is_active: true
         }

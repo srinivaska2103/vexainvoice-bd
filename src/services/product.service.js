@@ -1,12 +1,56 @@
 const prisma = require('../config/db');
 const { logAudit } = require('./audit.service');
 
+// Helper to parse supplier info and clean description
+const parseProductDescription = (desc) => {
+  if (!desc) return { description: null, supplier_id: null, supplier_name: null };
+  const supplierIdMatch = desc.match(/SUPPLIER_ID:([a-f0-9-]+)/i);
+  const supplierNameMatch = desc.match(/SUPPLIER:([^|]+)/i);
+  
+  const supplier_id = supplierIdMatch ? supplierIdMatch[1].trim() : null;
+  const supplier_name = supplierNameMatch ? supplierNameMatch[1].trim() : null;
+  
+  // Clean description by removing SUPPLIER_ID and SUPPLIER tags
+  let cleaned = desc
+    .replace(/SUPPLIER_ID:[a-f0-9-]+/gi, '')
+    .replace(/SUPPLIER:[^|]+/gi, '')
+    .replace(/\|\s*\|/g, '|')
+    .replace(/^\s*\|\s*/, '')
+    .replace(/\s*\|\s*$/, '')
+    .trim();
+
+  return {
+    description: cleaned || null,
+    supplier_id,
+    supplier_name
+  };
+};
+
+const buildProductDescription = (rawDesc, supplierId, supplierName) => {
+  let parts = [];
+  if (rawDesc && rawDesc.trim()) {
+    // Strip existing supplier markers if any
+    const cleaned = rawDesc
+      .replace(/SUPPLIER_ID:[a-f0-9-]+/gi, '')
+      .replace(/SUPPLIER:[^|]+/gi, '')
+      .replace(/\|\s*\|/g, '|')
+      .replace(/^\s*\|\s*/, '')
+      .replace(/\s*\|\s*$/, '')
+      .trim();
+    if (cleaned) parts.push(cleaned);
+  }
+  if (supplierId) parts.push(`SUPPLIER_ID:${supplierId}`);
+  if (supplierName) parts.push(`SUPPLIER:${supplierName}`);
+  return parts.length > 0 ? parts.join(' | ') : null;
+};
+
 const getProducts = async (business_id, queryParams = {}) => {
   const {
     page = 1,
     limit = 20,
     search = '',
     category,
+    categoryId,
     sortBy = 'name',
     sortOrder = 'asc'
   } = queryParams;
@@ -14,11 +58,12 @@ const getProducts = async (business_id, queryParams = {}) => {
   const pageNum = parseInt(page, 10);
   const limitNum = parseInt(limit, 10);
   const skip = (pageNum - 1) * limitNum;
+  const activeCategoryId = categoryId || category;
 
   const where = {
     business_id,
     is_active: true,
-    ...(category ? { category_id: category } : {}),
+    ...(activeCategoryId ? { category_id: activeCategoryId } : {}),
     ...(search ? {
       OR: [
         { name: { contains: search, mode: 'insensitive' } },
@@ -54,6 +99,7 @@ const getProducts = async (business_id, queryParams = {}) => {
   const productsWithStock = productsList.map((p) => {
     const liveStockObj = stockMap.get(p.id);
     const calcStock = liveStockObj ? Number(liveStockObj.stockQuantity || 0) : Number(p.opening_stock || 0);
+    const parsedDesc = parseProductDescription(p.description);
 
     const formattedVariants = (p.product_variants || []).map(v => {
       const liveV = (liveStockObj?.variants || []).find(lv => lv.id === v.id);
@@ -67,6 +113,10 @@ const getProducts = async (business_id, queryParams = {}) => {
 
     return {
       ...p,
+      description: parsedDesc.description,
+      supplier_id: parsedDesc.supplier_id,
+      supplier_name: parsedDesc.supplier_name,
+      supplier: parsedDesc.supplier_name ? { id: parsedDesc.supplier_id, name: parsedDesc.supplier_name } : null,
       product_variants: formattedVariants,
       variants: formattedVariants,
       stockQuantity: calcStock,
@@ -100,7 +150,14 @@ const getProductById = async (business_id, id) => {
     err.statusCode = 404;
     throw err;
   }
-  return product;
+  const parsedDesc = parseProductDescription(product.description);
+  return {
+    ...product,
+    description: parsedDesc.description,
+    supplier_id: parsedDesc.supplier_id,
+    supplier_name: parsedDesc.supplier_name,
+    supplier: parsedDesc.supplier_name ? { id: parsedDesc.supplier_id, name: parsedDesc.supplier_name } : null
+  };
 };
 
 const getProductByBarcode = async (business_id, barcode) => {
@@ -180,6 +237,15 @@ const createProduct = async (business_id, user_id, data) => {
       }
     }
 
+    // Determine supplier name if supplier_id is passed but supplier_name not provided
+    let supplierName = data.supplier_name || null;
+    if (data.supplier_id && !supplierName) {
+      const sup = await tx.suppliers.findFirst({ where: { id: data.supplier_id, business_id } });
+      if (sup) supplierName = sup.name;
+    }
+
+    const finalDescription = buildProductDescription(data.description, data.supplier_id, supplierName);
+
     // 1. Create main product
     const product = await tx.products.create({
       data: {
@@ -189,10 +255,14 @@ const createProduct = async (business_id, user_id, data) => {
         brand_id: data.brand_id || null,
         sku: targetSku,
         barcode: data.barcode || null,
-        description: data.description || null,
+        description: finalDescription,
         unit: data.unit || 'PCS',
+        pieces_per_unit: data.pieces_per_unit !== undefined ? data.pieces_per_unit : 1,
+        supplier_purchase_qty: data.supplier_purchase_qty !== undefined ? data.supplier_purchase_qty : 0,
         hsn_code: data.hsn_code || null,
         gst_percentage: data.gst_percentage !== undefined ? data.gst_percentage : 5,
+        mrp: data.mrp !== undefined ? data.mrp : 0,
+        manufacturing_price: data.manufacturing_price !== undefined ? data.manufacturing_price : 0,
         purchase_price: data.purchase_price || 0,
         retail_price: data.retail_price || data.price || 0,
         wholesale_price: data.wholesale_price || data.retail_price || 0,
@@ -283,6 +353,10 @@ const createProduct = async (business_id, user_id, data) => {
             variant_name: vData.variant_name || null,
             sku: finalSku,
             barcode: finalBarcode,
+            pieces_per_unit: vData.pieces_per_unit !== undefined ? vData.pieces_per_unit : (product.pieces_per_unit || 1),
+            supplier_purchase_qty: vData.supplier_purchase_qty !== undefined ? vData.supplier_purchase_qty : (product.supplier_purchase_qty || 0),
+            mrp: vData.mrp !== undefined ? vData.mrp : (product.mrp || 0),
+            manufacturing_price: vData.manufacturing_price !== undefined ? vData.manufacturing_price : (product.manufacturing_price || 0),
             purchase_price: vData.purchase_price || product.purchase_price || 0,
             retail_price: vData.retail_price || product.retail_price || 0,
             wholesale_price: vData.wholesale_price || product.wholesale_price || 0,
@@ -322,6 +396,58 @@ const createProduct = async (business_id, user_id, data) => {
       }
     }
 
+    // Auto-record Supplier Purchase Invoice if supplier and purchase qty/cost are provided
+    const supplierPurchaseQty = parseFloat(data.supplier_purchase_qty || 0);
+    const purchaseCostPerUnit = parseFloat(data.supplier_price || data.purchase_price || 0);
+
+    if (data.supplier_id && (supplierPurchaseQty > 0 || purchaseCostPerUnit > 0)) {
+      try {
+        const purQty = supplierPurchaseQty > 0 ? supplierPurchaseQty : (parseFloat(opening_stock || data.openingStock || 1));
+        const itemTotal = purQty * purchaseCostPerUnit;
+        const purchaseNumber = `PUR-SUP-${Date.now().toString().slice(-6)}`;
+
+        const purchaseRecord = await tx.purchases.create({
+          data: {
+            business_id,
+            supplier_id: data.supplier_id,
+            purchase_number: purchaseNumber,
+            subtotal: itemTotal,
+            grand_total: itemTotal,
+            paid_amount: itemTotal,
+            balance_amount: 0,
+            notes: `Initial purchase during product cataloging for '${product.name}'`,
+            created_by: user_id || null
+          }
+        });
+
+        await tx.purchase_items.create({
+          data: {
+            purchase_id: purchaseRecord.id,
+            product_id: product.id,
+            product_name: product.name,
+            quantity: purQty,
+            unit_price: purchaseCostPerUnit,
+            total_amount: itemTotal
+          }
+        });
+
+        // Also record corresponding supplier ledger transaction
+        await tx.supplier_payments.create({
+          data: {
+            business_id,
+            supplier_id: data.supplier_id,
+            purchase_id: purchaseRecord.id,
+            amount: itemTotal,
+            payment_method: 'CASH',
+            notes: `Auto-recorded initial product supply: ${product.name}`,
+            created_by: user_id || null
+          }
+        });
+      } catch (purErr) {
+        console.error('Auto-create purchase record non-fatal warning:', purErr.message);
+      }
+    }
+
     await logAudit({
       business_id,
       user_id,
@@ -352,6 +478,22 @@ const updateProduct = async (business_id, id, user_id, data) => {
     throw err;
   }
 
+  let finalDescription = undefined;
+  if (data.description !== undefined || data.supplier_id !== undefined || data.supplier_name !== undefined) {
+    const parsed = parseProductDescription(existing.description);
+    const targetDesc = data.description !== undefined ? data.description : parsed.description;
+    const targetSupId = data.supplier_id !== undefined ? data.supplier_id : parsed.supplier_id;
+    let targetSupName = data.supplier_name !== undefined ? data.supplier_name : parsed.supplier_name;
+
+    if (targetSupId && !targetSupName) {
+      const sup = await prisma.suppliers.findFirst({ where: { id: targetSupId, business_id } });
+      if (sup) targetSupName = sup.name;
+    } else if (targetSupId === null) {
+      targetSupName = null;
+    }
+    finalDescription = buildProductDescription(targetDesc, targetSupId, targetSupName);
+  }
+
   return await prisma.products.update({
     where: { id },
     data: {
@@ -360,7 +502,12 @@ const updateProduct = async (business_id, id, user_id, data) => {
       category_id: data.category_id !== undefined ? data.category_id : existing.category_id,
       brand_id: data.brand_id !== undefined ? data.brand_id : existing.brand_id,
       unit: data.unit || existing.unit,
+      pieces_per_unit: data.pieces_per_unit !== undefined ? data.pieces_per_unit : existing.pieces_per_unit,
+      supplier_purchase_qty: data.supplier_purchase_qty !== undefined ? data.supplier_purchase_qty : existing.supplier_purchase_qty,
       hsn_code: data.hsn_code !== undefined ? data.hsn_code : existing.hsn_code,
+      description: finalDescription !== undefined ? finalDescription : existing.description,
+      mrp: data.mrp !== undefined ? data.mrp : existing.mrp,
+      manufacturing_price: data.manufacturing_price !== undefined ? data.manufacturing_price : existing.manufacturing_price,
       purchase_price: data.purchase_price !== undefined ? data.purchase_price : existing.purchase_price,
       retail_price: data.retail_price !== undefined ? data.retail_price : existing.retail_price,
       wholesale_price: data.wholesale_price !== undefined ? data.wholesale_price : existing.wholesale_price,

@@ -3,10 +3,11 @@ const router = express.Router();
 const crmController = require('../controllers/crm.controller');
 const { authenticate } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
-const { requireActiveSubscription } = require('../middleware/subscription.middleware');
+const { requireActiveSubscription, requirePlanFeature } = require('../middleware/subscription.middleware');
 
 router.use(authenticate);
 router.use(requireActiveSubscription);
+router.use(requirePlanFeature('hasCrm', 'STANDARD'));
 
 // Dashboard
 router.get('/dashboard', authorize('ADMIN', 'MANAGER', 'BILLING_STAFF', 'ACCOUNTANT'), crmController.getDashboardMetrics);

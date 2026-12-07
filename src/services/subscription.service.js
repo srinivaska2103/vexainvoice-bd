@@ -11,11 +11,69 @@ const {
   sendUpcomingRenewalReminderEmail
 } = require('./subscriptionEmail.service');
 
-const PLAN_STARTER_NAME = 'VEXA Starter';
-const PLAN_STARTER_AMOUNT = 599.00; // Starter plan ₹599/mo
+const PAYMENT_TEST_MODE = process.env.PAYMENT_TEST_MODE === 'true';
 
-const PLAN_GROWTH_NAME = 'VEXA Growth';
-const PLAN_GROWTH_AMOUNT = 999.00; // Growth plan ₹999/mo
+const PRODUCTION_PRICING_PLANS = {
+  BASIC: {
+    name: 'VEXA Basic',
+    monthly: 199.00,
+    annual: 1999.00
+  },
+  STANDARD: {
+    name: 'VEXA Standard',
+    monthly: 399.00,
+    annual: 3999.00
+  },
+  PREMIUM: {
+    name: 'VEXA Premium',
+    monthly: 699.00,
+    annual: 6999.00
+  },
+  LIFETIME: {
+    name: 'VEXA Lifetime',
+    oneTime: 19999.00
+  }
+};
+
+const TEST_PRICING_PLANS = {
+  BASIC: {
+    name: 'VEXA Basic',
+    monthly: 1.00,
+    annual: 1.00
+  },
+  STANDARD: {
+    name: 'VEXA Standard',
+    monthly: 2.00,
+    annual: 2.00
+  },
+  PREMIUM: {
+    name: 'VEXA Premium',
+    monthly: 3.00,
+    annual: 3.00
+  },
+  LIFETIME: {
+    name: 'VEXA Lifetime',
+    oneTime: 19999.00
+  }
+};
+
+const PRICING_PLANS = PAYMENT_TEST_MODE ? TEST_PRICING_PLANS : PRODUCTION_PRICING_PLANS;
+
+const resolvePlanTier = (requestedPlan = 'BASIC') => {
+  const upper = String(requestedPlan || 'BASIC').toUpperCase();
+  if (upper.includes('PREMIUM') || upper.includes('GROWTH')) return 'PREMIUM';
+  if (upper.includes('STANDARD')) return 'STANDARD';
+  return 'BASIC';
+};
+
+const resolveBillingCycle = (requestedPlan = '', billingCycle = 'MONTHLY') => {
+  const upperPlan = String(requestedPlan || '').toUpperCase();
+  const upperCycle = String(billingCycle || 'MONTHLY').toUpperCase();
+  if (upperCycle.includes('ANNUAL') || upperCycle.includes('YEAR') || upperPlan.includes('ANNUAL') || upperPlan.includes('YEAR')) {
+    return 'ANNUAL';
+  }
+  return 'MONTHLY';
+};
 
 /**
  * Get active plans available for subscription
@@ -28,26 +86,29 @@ const getActivePlans = async () => {
 };
 
 /**
- * Ensure Razorpay has recurring monthly plan configured
+ * Ensure Razorpay has recurring monthly or annual plan configured
  */
-const ensurePlan = async (planType = 'STARTER') => {
-  const isGrowth = String(planType).toUpperCase().includes('GROWTH');
-  const planName = isGrowth ? PLAN_GROWTH_NAME : PLAN_STARTER_NAME;
-  const planAmount = isGrowth ? PLAN_GROWTH_AMOUNT : PLAN_STARTER_AMOUNT;
-  const configuredPlanId = isGrowth ? env.RAZORPAY_GROWTH_PLAN_ID : env.RAZORPAY_PLAN_ID;
+const ensurePlan = async (planType = 'BASIC', billingCycle = 'MONTHLY') => {
+  const tier = resolvePlanTier(planType);
+  const cycle = resolveBillingCycle(planType, billingCycle);
+  const isAnnual = cycle === 'ANNUAL';
+  const planConfig = PRICING_PLANS[tier];
+  const planName = `${planConfig.name} (${isAnnual ? 'Annual' : 'Monthly'})`;
+  const planAmount = isAnnual ? planConfig.annual : planConfig.monthly;
 
   if (!razorpay.isConfigured()) {
     return {
-      id: configuredPlanId || (isGrowth ? 'plan_default_vexa_growth_999' : 'plan_default_vexa_599'),
+      id: `plan_default_vexa_${tier.toLowerCase()}_${cycle.toLowerCase()}`,
       name: planName,
-      amount: planAmount * 100,
+      amount: Math.round(planAmount * 100),
       currency: 'INR'
     };
   }
   return await razorpay.ensureRazorpayPlan({
-    planId: configuredPlanId,
     amountInPaise: Math.round(planAmount * 100),
-    name: planName
+    name: planName,
+    period: isAnnual ? 'yearly' : 'monthly',
+    interval: 1
   });
 };
 
@@ -102,7 +163,11 @@ const getCompanySubscriptionStatus = async (business_id) => {
 
   const accessEvaluation = evaluateSubscriptionAccess(latestSubscription, company, lifetimeLicense);
 
-  const isGrowthOrLifetime = accessEvaluation.tier === 'GROWTH' || accessEvaluation.tier === 'LIFETIME' || !!lifetimeLicense;
+  const isGrowthOrLifetime =
+    accessEvaluation.tier === 'PREMIUM' ||
+    accessEvaluation.tier === 'GROWTH' ||
+    accessEvaluation.tier === 'LIFETIME' ||
+    !!lifetimeLicense;
 
   return {
     company: {
@@ -113,6 +178,12 @@ const getCompanySubscriptionStatus = async (business_id) => {
     },
     subscription: latestSubscription,
     lifetime_license: lifetimeLicense,
+    access: {
+      allowed: accessEvaluation.allowed,
+      tier: accessEvaluation.tier,
+      daysRemaining: accessEvaluation.daysRemaining,
+      features: accessEvaluation.features
+    },
     access_policy: {
       can_access_application: accessEvaluation.allowed,
       can_create_transactions: accessEvaluation.allowed,
@@ -129,41 +200,51 @@ const getCompanySubscriptionStatus = async (business_id) => {
       qr_self_shopping_unlocked: isGrowthOrLifetime
     },
     plans: {
-      starter: {
-        name: PLAN_STARTER_NAME,
-        price: PLAN_STARTER_AMOUNT,
-        currency: 'INR',
-        billing_interval: 'MONTHLY'
+      basic: {
+        name: PRICING_PLANS.BASIC.name,
+        monthly_price: PRICING_PLANS.BASIC.monthly,
+        annual_price: PRICING_PLANS.BASIC.annual,
+        currency: 'INR'
       },
-      growth: {
-        name: PLAN_GROWTH_NAME,
-        price: PLAN_GROWTH_AMOUNT,
-        currency: 'INR',
-        billing_interval: 'MONTHLY'
+      standard: {
+        name: PRICING_PLANS.STANDARD.name,
+        monthly_price: PRICING_PLANS.STANDARD.monthly,
+        annual_price: PRICING_PLANS.STANDARD.annual,
+        currency: 'INR'
+      },
+      premium: {
+        name: PRICING_PLANS.PREMIUM.name,
+        monthly_price: PRICING_PLANS.PREMIUM.monthly,
+        annual_price: PRICING_PLANS.PREMIUM.annual,
+        currency: 'INR'
       },
       lifetime: {
-        name: 'VEXA Lifetime Add-on',
-        price: 59999.00,
+        name: PRICING_PLANS.LIFETIME.name,
+        price: PRICING_PLANS.LIFETIME.oneTime,
         currency: 'INR',
         billing_interval: 'ONE_TIME'
       }
     },
+    paymentTestMode: PAYMENT_TEST_MODE,
     razorpayConfigured: razorpay.isConfigured()
   };
 };
 
 /**
- * Initiate Razorpay Monthly Subscription Mandate Checkout
- * Supports STARTER (₹599) or GROWTH (₹999)
+ * Initiate Razorpay Subscription Mandate Checkout
+ * Supports BASIC (₹199/mo or ₹1,999/yr), STANDARD (₹399/mo or ₹3,999/yr), PREMIUM (₹699/mo or ₹6,999/yr)
  */
-const initiateSubscription = async (business_id, user_id, requestedPlan = 'STARTER') => {
+const initiateSubscription = async (business_id, user_id, requestedPlan = 'BASIC', billingCycle = 'MONTHLY') => {
   if (!razorpay.isConfigured()) {
     throw new Error('Razorpay credentials are not configured on the server. Please provide RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in the backend environment.');
   }
 
-  const isGrowth = String(requestedPlan).toUpperCase().includes('GROWTH') || Number(requestedPlan) === 999;
-  const targetPlanName = isGrowth ? PLAN_GROWTH_NAME : PLAN_STARTER_NAME;
-  const targetAmount = isGrowth ? PLAN_GROWTH_AMOUNT : PLAN_STARTER_AMOUNT;
+  const tier = resolvePlanTier(requestedPlan);
+  const cycle = resolveBillingCycle(requestedPlan, billingCycle);
+  const isAnnual = cycle === 'ANNUAL';
+  const planConfig = PRICING_PLANS[tier];
+  const targetPlanName = `${planConfig.name} (${isAnnual ? 'Annual' : 'Monthly'})`;
+  const targetAmount = isAnnual ? planConfig.annual : planConfig.monthly;
 
   const [company, user] = await Promise.all([
     prisma.businesses.findUnique({ where: { id: business_id } }),
@@ -184,39 +265,54 @@ const initiateSubscription = async (business_id, user_id, requestedPlan = 'START
   });
 
   if (activeSub && !activeSub.cancel_at_period_end) {
-    const currentIsGrowth = (activeSub.subscription_plans?.plan_name || '').toUpperCase().includes('GROWTH') || Number(activeSub.amount) >= 900;
-    if (currentIsGrowth === isGrowth) {
-      throw new Error(`Your company already has an active subscription to ${targetPlanName}.`);
-    }
-    // Plan switch (e.g. Starter -> Growth or Growth -> Starter) is permitted to initialize
+    const currentPlanName = activeSub.subscription_plans?.plan_name || 'Active Plan';
+    const currentTier = resolvePlanTier(currentPlanName);
+    const err = new Error(`Your company already has an active subscription to ${currentPlanName}. Please continue using your current plan until it expires.`);
+    err.statusCode = 409;
+    err.code = 'ACTIVE_SUBSCRIPTION_EXISTS';
+    err.currentPlan = currentTier;
+    err.expiresAt = activeSub.current_period_end || null;
+    throw err;
   }
 
   // Ensure Razorpay plan is registered
-  const rzpPlan = await ensurePlan(isGrowth ? 'GROWTH' : 'STARTER');
+  const rzpPlan = await ensurePlan(tier, cycle);
   const planId = rzpPlan.id;
 
-  const localPlan = await prisma.subscription_plans.findFirst({
+  let localPlan = await prisma.subscription_plans.findFirst({
     where: {
       OR: [
         { plan_name: targetPlanName, is_active: true },
-        { plan_name: isGrowth ? 'VEXA Growth' : 'VEXA Invoice Monthly', is_active: true }
+        { plan_name: planConfig.name, is_active: true }
       ]
     }
   });
+
+  if (!localPlan) {
+    localPlan = await prisma.subscription_plans.create({
+      data: {
+        plan_name: targetPlanName,
+        price: targetAmount,
+        billing_type: isAnnual ? 'ANNUAL' : 'MONTHLY',
+        is_active: true
+      }
+    });
+  }
 
   const rzp = razorpay.getRazorpayInstance();
 
   // Create Razorpay recurring subscription
   const rzpSubscription = await rzp.subscriptions.create({
     plan_id: planId,
-    total_count: 120, // up to 10 years monthly cycles
+    total_count: isAnnual ? 10 : 120, // up to 10 years
     quantity: 1,
     customer_notify: 1,
     notes: {
       business_id,
       company_id: company.company_id || company.id,
       company_name: company.business_name,
-      plan_type: isGrowth ? 'GROWTH' : 'STARTER'
+      plan_type: tier,
+      billing_cycle: cycle
     }
   });
 
@@ -329,6 +425,25 @@ const verifySubscription = async (business_id, verificationData) => {
 
   // Fetch actual verified provider entity from Razorpay
   const rzp = razorpay.getRazorpayInstance();
+
+  // If paymentId is provided, verify actual collected amount, currency, and status with Razorpay
+  if (paymentId) {
+    const rzpPayment = await rzp.payments.fetch(paymentId);
+    if (!rzpPayment) {
+      throw new Error('Payment record not found on Razorpay.');
+    }
+    if (rzpPayment.currency !== 'INR') {
+      throw new Error(`Invalid payment currency: ${rzpPayment.currency}. Expected INR.`);
+    }
+    if (!['captured', 'authorized'].includes(rzpPayment.status)) {
+      throw new Error(`Payment not completed. Current status: ${rzpPayment.status}`);
+    }
+    const expectedPaise = Math.round(Number(localSub.amount || 0) * 100);
+    if (expectedPaise > 0 && Number(rzpPayment.amount) !== expectedPaise) {
+      throw new Error(`Payment amount mismatch. Expected ${expectedPaise} paise, collected ${rzpPayment.amount} paise.`);
+    }
+  }
+
   let rzpSub;
   try {
     rzpSub = await rzp.subscriptions.fetch(subId);
@@ -578,7 +693,7 @@ const getCustomerPaymentHistory = async (business_id) => {
 };
 
 /**
- * Initiate Razorpay Order for Lifetime Plan (₹59,999 One-Time)
+ * Initiate Razorpay Order for Lifetime Plan (₹19,999 One-Time)
  */
 const initiateLifetimePurchase = async (business_id, user_id) => {
   if (!razorpay.isConfigured()) {
@@ -609,7 +724,7 @@ const initiateLifetimePurchase = async (business_id, user_id) => {
     where: { billing_type: 'ONE_TIME', is_active: true }
   });
 
-  const totalAmount = lifetimePlan ? Number(lifetimePlan.price) : 59999.00;
+  const totalAmount = lifetimePlan ? Number(lifetimePlan.price) : PRICING_PLANS.LIFETIME.oneTime;
   const amountInPaise = Math.round(totalAmount * 100);
 
   const rzp = razorpay.getRazorpayInstance();

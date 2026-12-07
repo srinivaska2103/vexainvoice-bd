@@ -1,0 +1,13 @@
+{
+  "watch": ["src"],
+  "ext": "js,json",
+  "ignore": [
+    "backups/*",
+    "uploads/*",
+    "tests/*",
+    "node_modules/*",
+    "*.xlsx",
+    "*.csv",
+    "*.jsonl"
+  ]
+}

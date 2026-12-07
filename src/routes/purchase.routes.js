@@ -3,10 +3,11 @@ const router = express.Router();
 const purchaseController = require('../controllers/purchase.controller');
 const { authenticate } = require('../middleware/auth');
 const { authorize } = require('../middleware/role');
-const { requireActiveSubscription } = require('../middleware/subscription.middleware');
+const { requireActiveSubscription, requirePlanFeature } = require('../middleware/subscription.middleware');
 
 router.use(authenticate);
 router.use(requireActiveSubscription);
+router.use(requirePlanFeature('hasPurchaseOrders', 'STANDARD'));
 
 router.get('/', purchaseController.getPurchases);
 router.get('/:id', purchaseController.getPurchaseById);

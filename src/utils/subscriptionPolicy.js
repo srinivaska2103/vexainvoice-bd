@@ -6,77 +6,151 @@
 const DEFAULT_GRACE_PERIOD_DAYS = 3;
 
 /**
- * Plan Feature Matrix
- * Defines entitlements across all 3 tiers.
- * STARTER (₹599/mo): All standard core business features. Customer self-service portal, online shop and QR shopping are locked.
- * GROWTH (₹999/mo): Inherits everything in STARTER + unlocks Customer Self-Service Portal, Online Shop storefront and QR Shopping.
- * LIFETIME (₹59,999 one-time): Inherits everything in GROWTH + lifetime software access, 1st year free custom domain & hosting.
+ * Plan Feature Matrix (4 Tiers)
+ * BASIC (₹199/mo | ₹1,999/yr): Core GST billing, POS, products, basic inventory, directory, basic reports, barcode support, single user.
+ * STANDARD (₹399/mo | ₹3,999/yr): Everything in Basic + Advanced Inventory, Auto SKU, CRM, Ledgers, Purchase Orders, Returns, Quotations, Expenses, Advanced Reports, Employee Roles, WhatsApp Utility.
+ * PREMIUM (₹699/mo | ₹6,999/yr): Everything in Standard + Customer Portal, Online Shop, QR Shopping, Customer Orders, WhatsApp Marketing Campaigns (Prepaid Wallet).
+ * LIFETIME (₹19,999 one-time): Everything in Premium + Lifetime Licence, 1st year free domain & hosting.
  */
 const PLAN_TIERS = {
-  STARTER: {
-    name: 'STARTER',
-    price: 599.00,
-    hasSalesAndBilling: true,
-    hasInvoicesAndEstimates: true,
-    hasInventoryManagement: true,
-    hasBarcodeAndSku: true,
-    hasCustomerAndSuppliers: true,
-    hasQuotations: true,
-    hasFinanceAndExpenses: true,
-    hasReportsAndAnalytics: true,
-    hasCrm: true,
-    hasWhatsappCampaigns: true,
-    hasRolesAndPermissions: true,
-    hasHelpAndSupport: true,
+  BASIC: {
+    name: 'BASIC',
+    price: 199.00,
+    annualPrice: 1999.00,
+    hasGstBilling: true,
+    hasPosBilling: true,
+    hasProducts: true,
+    hasBasicInventory: true,
+    hasBasicReports: true,
+    hasCustomerSupplierDirectory: true,
+    hasBarcodeSupport: true,
+    hasSingleUserAccess: true,
+    // Standard+
+    hasAdvancedInventory: false,
+    hasBarcodeAndSku: false,
+    hasCrm: false,
+    hasLedgers: false,
+    hasPurchaseOrders: false,
+    hasQuotations: false,
+    hasReturns: false,
+    hasExpenses: false,
+    hasAdvancedReports: false,
+    hasEmployeeRoles: false,
+    hasUtilityWhatsapp: false,
+    // Premium+
     hasCustomerPortal: false,
     hasOnlineShop: false,
+    hasQrShopping: false,
     hasCustomerOrders: false,
+    hasMarketingCampaigns: false,
+    // Lifetime
     hasCustomDomain: false,
     hasServerHosting: false,
     isLifetimeAccess: false
   },
-  GROWTH: {
-    name: 'GROWTH',
-    price: 999.00,
-    hasSalesAndBilling: true,
-    hasInvoicesAndEstimates: true,
-    hasInventoryManagement: true,
+  STANDARD: {
+    name: 'STANDARD',
+    price: 399.00,
+    annualPrice: 3999.00,
+    hasGstBilling: true,
+    hasPosBilling: true,
+    hasProducts: true,
+    hasBasicInventory: true,
+    hasBasicReports: true,
+    hasCustomerSupplierDirectory: true,
+    hasBarcodeSupport: true,
+    hasSingleUserAccess: false,
+    // Standard+
+    hasAdvancedInventory: true,
     hasBarcodeAndSku: true,
-    hasCustomerAndSuppliers: true,
-    hasQuotations: true,
-    hasFinanceAndExpenses: true,
-    hasReportsAndAnalytics: true,
     hasCrm: true,
-    hasWhatsappCampaigns: true,
-    hasRolesAndPermissions: true,
-    hasHelpAndSupport: true,
+    hasLedgers: true,
+    hasPurchaseOrders: true,
+    hasQuotations: true,
+    hasReturns: true,
+    hasExpenses: true,
+    hasAdvancedReports: true,
+    hasEmployeeRoles: true,
+    hasUtilityWhatsapp: true,
+    // Premium+
+    hasCustomerPortal: false,
+    hasOnlineShop: false,
+    hasQrShopping: false,
+    hasCustomerOrders: false,
+    hasMarketingCampaigns: false,
+    // Lifetime
+    hasCustomDomain: false,
+    hasServerHosting: false,
+    isLifetimeAccess: false
+  },
+  PREMIUM: {
+    name: 'PREMIUM',
+    price: 699.00,
+    annualPrice: 6999.00,
+    hasGstBilling: true,
+    hasPosBilling: true,
+    hasProducts: true,
+    hasBasicInventory: true,
+    hasBasicReports: true,
+    hasCustomerSupplierDirectory: true,
+    hasBarcodeSupport: true,
+    hasSingleUserAccess: false,
+    // Standard+
+    hasAdvancedInventory: true,
+    hasBarcodeAndSku: true,
+    hasCrm: true,
+    hasLedgers: true,
+    hasPurchaseOrders: true,
+    hasQuotations: true,
+    hasReturns: true,
+    hasExpenses: true,
+    hasAdvancedReports: true,
+    hasEmployeeRoles: true,
+    hasUtilityWhatsapp: true,
+    // Premium+
     hasCustomerPortal: true,
     hasOnlineShop: true,
+    hasQrShopping: true,
     hasCustomerOrders: true,
+    hasMarketingCampaigns: true,
+    // Lifetime
     hasCustomDomain: false,
     hasServerHosting: false,
     isLifetimeAccess: false
   },
   LIFETIME: {
     name: 'LIFETIME',
-    price: 59999.00,
-    hasSalesAndBilling: true,
-    hasInvoicesAndEstimates: true,
-    hasInventoryManagement: true,
+    price: 19999.00,
+    annualPrice: 19999.00,
+    hasGstBilling: true,
+    hasPosBilling: true,
+    hasProducts: true,
+    hasBasicInventory: true,
+    hasBasicReports: true,
+    hasCustomerSupplierDirectory: true,
+    hasBarcodeSupport: true,
+    hasSingleUserAccess: false,
+    // Standard+
+    hasAdvancedInventory: true,
     hasBarcodeAndSku: true,
-    hasCustomerAndSuppliers: true,
-    hasQuotations: true,
-    hasFinanceAndExpenses: true,
-    hasReportsAndAnalytics: true,
     hasCrm: true,
-    hasWhatsappCampaigns: true,
-    hasRolesAndPermissions: true,
-    hasHelpAndSupport: true,
+    hasLedgers: true,
+    hasPurchaseOrders: true,
+    hasQuotations: true,
+    hasReturns: true,
+    hasExpenses: true,
+    hasAdvancedReports: true,
+    hasEmployeeRoles: true,
+    hasUtilityWhatsapp: true,
+    // Premium+
     hasCustomerPortal: true,
     hasOnlineShop: true,
+    hasQrShopping: true,
     hasCustomerOrders: true,
-    hasCustomDomain: true, // First year free
-    hasServerHosting: true, // First year free
+    hasMarketingCampaigns: true,
+    // Lifetime
+    hasCustomDomain: true,
+    hasServerHosting: true,
     isLifetimeAccess: true
   }
 };
@@ -92,22 +166,27 @@ const getPlanTier = (subscription, company, lifetimeLicense) => {
   const planName = (subscription?.subscription_plans?.plan_name || '').toUpperCase();
   const amount = Number(subscription?.amount || 0);
 
-  if (planName.includes('LIFETIME') || amount >= 50000) {
+  if (planName.includes('LIFETIME') || amount >= 19000) {
     return 'LIFETIME';
   }
 
-  // Growth plan check: plan name contains GROWTH or amount matches regular Growth (₹999) or test Growth
-  if (planName.includes('GROWTH') || amount >= 900) {
-    return 'GROWTH';
+  if (
+    planName.includes('PREMIUM') ||
+    planName.includes('GROWTH') ||
+    company?.self_shopping_status === 'GROWTH_ACTIVE' ||
+    amount === 699 ||
+    amount === 6999 ||
+    amount === 999 ||
+    amount === 3
+  ) {
+    return 'PREMIUM';
   }
 
-  // Also check company self_shopping_status explicitly
-  if (company?.self_shopping_status === 'GROWTH_ACTIVE') {
-    return 'GROWTH';
+  if (planName.includes('STANDARD') || amount === 399 || amount === 3999 || amount === 2) {
+    return 'STANDARD';
   }
 
-  // Default monthly subscription is STARTER
-  return 'STARTER';
+  return 'BASIC';
 };
 
 /**
@@ -172,13 +251,13 @@ const evaluateSubscriptionAccess = (paramA, paramB, paramC = null) => {
       effectiveSubscriptionStatus: 'NO_SUBSCRIPTION',
       effectiveLicenseStatus: 'INACTIVE',
       tier: 'RESTRICTED',
-      features: { ...PLAN_TIERS.STARTER, hasCustomerPortal: false, hasOnlineShop: false },
+      features: { ...PLAN_TIERS.BASIC, hasGstBilling: false, hasPosBilling: false, hasProducts: false, hasBasicInventory: false, hasBasicReports: false },
       gracePeriodActive: false
     };
   }
 
   const tier = getPlanTier(subscription, company, lifetimeLicense);
-  const features = PLAN_TIERS[tier] || PLAN_TIERS.STARTER;
+  const features = PLAN_TIERS[tier] || PLAN_TIERS.BASIC;
 
   const rawStatus = subscription.status;
   const status = rawStatus ? String(rawStatus).toUpperCase() : 'PENDING';
