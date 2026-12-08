@@ -2,8 +2,10 @@ const express = require('express');
 const router = express.Router();
 const whatsappController = require('../controllers/whatsappController');
 const { authenticate } = require('../middleware/auth');
+const { requireActiveSubscription, requirePlanFeature } = require('../middleware/subscription.middleware');
 
 router.use(authenticate);
+router.use(requireActiveSubscription);
 
 // Connection Endpoints
 router.get('/connection', whatsappController.getConnection);
@@ -18,11 +20,11 @@ router.post('/wallet/recharge/order', whatsappController.createRechargeOrder);
 router.post('/wallet/recharge/verify', whatsappController.verifyRechargePayment);
 router.get('/wallet/transactions', whatsappController.getTransactions);
 
-// Campaign Endpoints
-router.post('/campaigns/estimate', whatsappController.estimateCampaign);
-router.post('/campaigns', whatsappController.createCampaign);
-router.get('/campaigns', whatsappController.listCampaigns);
-router.post('/campaigns/:id/cancel', whatsappController.cancelCampaign);
+// Campaign Endpoints (Premium Plan Only: vexa_new_offers_campaign & vexa_new_product_announcement)
+router.post('/campaigns/estimate', requirePlanFeature('hasMarketingCampaigns', 'PREMIUM'), whatsappController.estimateCampaign);
+router.post('/campaigns', requirePlanFeature('hasMarketingCampaigns', 'PREMIUM'), whatsappController.createCampaign);
+router.get('/campaigns', requirePlanFeature('hasMarketingCampaigns', 'PREMIUM'), whatsappController.listCampaigns);
+router.post('/campaigns/:id/cancel', requirePlanFeature('hasMarketingCampaigns', 'PREMIUM'), whatsappController.cancelCampaign);
 
 // Message History Endpoints
 router.get('/messages', whatsappController.listMessages);

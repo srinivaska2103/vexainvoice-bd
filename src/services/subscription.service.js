@@ -254,6 +254,16 @@ const initiateSubscription = async (business_id, user_id, requestedPlan = 'BASIC
   if (!company) throw new Error('Company not found');
   if (!user) throw new Error('User not found');
 
+  const existingLifetime = await prisma.platform_licenses.findFirst({
+    where: { business_id, license_type: 'ONE_TIME_LICENSE', status: 'ACTIVE' }
+  });
+  if (existingLifetime || company.self_shopping_status === 'LIFETIME_ACTIVE') {
+    const err = new Error('Your company already has active VEXA Lifetime access. No additional subscription is required.');
+    err.statusCode = 409;
+    err.code = 'LIFETIME_ALREADY_ACTIVE';
+    throw err;
+  }
+
   // Check if an already ACTIVE subscription exists for this specific plan
   const activeSub = await prisma.platform_subscriptions.findFirst({
     where: {
@@ -707,6 +717,16 @@ const initiateLifetimePurchase = async (business_id, user_id) => {
 
   if (!company) throw new Error('Company not found');
   if (!user) throw new Error('User not found');
+
+  const existingLifetime = await prisma.platform_licenses.findFirst({
+    where: { business_id, license_type: 'ONE_TIME_LICENSE', status: 'ACTIVE' }
+  });
+  if (existingLifetime || company.self_shopping_status === 'LIFETIME_ACTIVE') {
+    const err = new Error('Your company already has active VEXA Lifetime access. No additional subscription is required.');
+    err.statusCode = 409;
+    err.code = 'LIFETIME_ALREADY_ACTIVE';
+    throw err;
+  }
 
   const existingLicense = await prisma.platform_licenses.findFirst({
     where: {
