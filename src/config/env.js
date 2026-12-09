@@ -38,7 +38,7 @@ module.exports = {
   SMTP_PORT: parseInt(process.env.SMTP_PORT || '587', 10),
   SMTP_SECURE: process.env.SMTP_SECURE === 'true',
   SMTP_USER: process.env.SMTP_USER || 'noreply@vexatech.in',
-  SMTP_PASS: process.env.SMTP_PASS || 'Srini@2103',
+  SMTP_PASS: process.env.SMTP_PASS || '',
   SMTP_FROM: process.env.SMTP_FROM || 'Vexatech Support <noreply@vexatech.in>',
   FROM_EMAIL: process.env.FROM_EMAIL || 'noreply@vexatech.in',
 

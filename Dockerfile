@@ -28,6 +28,9 @@ RUN apk add --no-cache openssl
 ENV NODE_ENV=production
 ENV PORT=5000
 
+# Create persistent storage directories
+RUN mkdir -p /app/uploads/support /app/backups /app/exports
+
 # Copy node_modules and built code
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package*.json ./
