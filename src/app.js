@@ -1,4 +1,5 @@
 const express = require('express');
+app.set('trust proxy', '172.18.0.12');
 const cors = require('cors');
 const helmet = require('helmet');
 const { apiLimiter } = require('./middleware/rateLimiter');
