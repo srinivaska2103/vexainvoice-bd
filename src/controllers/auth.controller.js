@@ -115,6 +115,15 @@ const updateBusiness = async (req, res, next) => {
   }
 };
 
+const deleteAccount = async (req, res, next) => {
+  try {
+    const result = await authService.deleteAccount(req.user.id, req.body?.password);
+    return sendSuccess(res, 'Account deleted successfully', result);
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   sendOtp,
   verifyOtp,
@@ -125,5 +134,6 @@ module.exports = {
   forgotPassword,
   resetPassword,
   updateProfile,
-  updateBusiness
+  updateBusiness,
+  deleteAccount
 };

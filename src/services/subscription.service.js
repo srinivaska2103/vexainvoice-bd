@@ -303,7 +303,8 @@ const initiateSubscription = async (business_id, user_id, requestedPlan = 'BASIC
       data: {
         plan_name: targetPlanName,
         price: targetAmount,
-        billing_type: isAnnual ? 'ANNUAL' : 'MONTHLY',
+        billing_type: 'MONTHLY',
+        billing_cycle: isAnnual ? 'Annual' : 'Monthly',
         is_active: true
       }
     });

@@ -15,6 +15,7 @@ router.post('/logout', authenticate, authController.logout);
 router.get('/me', authenticate, authController.getMe);
 router.put('/profile', authenticate, authController.updateProfile);
 router.put('/business', authenticate, authController.updateBusiness);
+router.delete('/account', authenticate, authController.deleteAccount);
 
 // Two-step OTP Email Change Routes
 router.post('/email-change/send-current-otp', authenticate, async (req, res, next) => {

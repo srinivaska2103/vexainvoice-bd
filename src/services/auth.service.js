@@ -562,6 +562,31 @@ const verifyRegistrationOtp = async (params, legacyOtp = null, legacyClientData 
 
   // Atomically create Company, ADMIN user, and initial Subscription record
   const result = await registerBusinessAndAdmin(registrationPayload);
+
+  // Notify Super Admin of new account creation (non-blocking)
+  (async () => {
+    try {
+      const adminEmail = process.env.SUBSCRIPTION_ADMIN_EMAIL || 'vexatech.connect@gmail.com';
+      if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({
+          host: process.env.SMTP_HOST || 'smtpout.secureserver.net',
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: process.env.SMTP_SECURE === 'true',
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+        });
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || process.env.FROM_EMAIL || 'noreply@vexatech.in',
+          to: adminEmail,
+          subject: `New Business Account Created – ${result.business?.business_name || registrationPayload.business_name} (${result.business?.company_id || ''})`,
+          text: `A new business account has been created on VEXA Invoice.\n\nCompany Name: ${result.business?.business_name || registrationPayload.business_name}\nCompany ID: ${result.business?.company_id || 'N/A'}\nOwner Name: ${result.user?.name || registrationPayload.name}\nEmail: ${result.user?.email || registrationPayload.email}\nPhone: ${result.user?.phone || registrationPayload.phone || 'N/A'}\nCreated At: ${new Date().toLocaleString('en-IN')}`
+        });
+      }
+    } catch (mailErr) {
+      console.warn('[ADMIN NOTIFY] Failed to send new account email:', mailErr.message);
+    }
+  })();
+
   return result;
 };
 
@@ -807,6 +832,60 @@ const updateBusinessDetails = async (businessId, data) => {
   };
 };
 
+const deleteAccount = async (userId, password) => {
+  if (!password) {
+    const err = new Error('Current password is required to delete your account.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const user = await prisma.users.findUnique({ where: { id: userId } });
+  if (!user) {
+    const err = new Error('User not found.');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (user.role !== 'ADMIN') {
+    const err = new Error('Only company administrators can delete the account.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  const isValid = await bcrypt.compare(password, user.password_hash);
+  if (!isValid) {
+    const err = new Error('Incorrect password. Please try again.');
+    err.statusCode = 401;
+    throw err;
+  }
+
+  const deletedSuffix = `.deleted.${Date.now()}`;
+
+  await prisma.$transaction(async (tx) => {
+    const companyUsers = await tx.users.findMany({
+      where: { business_id: user.business_id },
+      select: { id: true, email: true }
+    });
+
+    for (const u of companyUsers) {
+      await tx.users.update({
+        where: { id: u.id },
+        data: {
+          is_active: false,
+          email: u.email ? `${u.email}${deletedSuffix}` : null
+        }
+      });
+    }
+
+    await tx.businesses.update({
+      where: { id: user.business_id },
+      data: { is_active: false }
+    });
+  });
+
+  return { deleted: true };
+};
+
 module.exports = {
   registerBusinessAndAdmin,
   loginUser,
@@ -816,5 +895,6 @@ module.exports = {
   resetPasswordWithOtp,
   getUserProfile,
   updateUserProfile,
-  updateBusinessDetails
+  updateBusinessDetails,
+  deleteAccount
 };
