@@ -1,5 +1,4 @@
 const express = require('express');
-app.set('trust proxy', '172.18.0.12');
 const cors = require('cors');
 const helmet = require('helmet');
 const { apiLimiter } = require('./middleware/rateLimiter');
@@ -45,6 +44,7 @@ seedAdminAndPlans();
 seedHelpCenterAndFaqs();
 
 const app = express();
+app.set('trust proxy', 1);
 
 // Security Middleware (Configure helmet to allow swagger UI inline styles & scripts)
 app.use(helmet({
