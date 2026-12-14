@@ -1,4 +1,5 @@
 const express = require('express');
+const env = require('./config/env');
 const cors = require('cors');
 const helmet = require('helmet');
 const { apiLimiter } = require('./middleware/rateLimiter');
@@ -40,8 +41,16 @@ const { seedAdminAndPlans } = require('./utils/seedAdmin.util');
 const { seedHelpCenterAndFaqs } = require('./utils/seedHelpCenter.util');
 
 // Auto-seed VEXA Admin & Plans on startup
-seedAdminAndPlans();
-seedHelpCenterAndFaqs();
+const disableStartupSeeders =
+  process.env.DISABLE_STARTUP_SEEDERS === 'true';
+
+if (!disableStartupSeeders) {
+  console.log('[STARTUP] Running startup seeders...');
+  seedAdminAndPlans();
+  seedHelpCenterAndFaqs();
+} else {
+  console.log('[STARTUP] Startup seeders disabled.');
+}
 
 const app = express();
 // app.set('trust proxy', 1);
