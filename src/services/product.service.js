@@ -162,7 +162,7 @@ const getProductById = async (business_id, id) => {
 
 const getProductByBarcode = async (business_id, barcode) => {
   const product = await prisma.products.findFirst({
-    where: { business_id, barcode }
+    where: { business_id, barcode, is_active: true }
   });
   if (!product) {
     const err = new Error(`Product with barcode '${barcode}' not found`);
@@ -217,7 +217,7 @@ const createProduct = async (business_id, user_id, data) => {
     let targetBarcode = data.barcode ? data.barcode.trim() : null;
     if (targetBarcode) {
       const existingWithBarcode = await tx.products.findFirst({
-        where: { business_id, barcode: targetBarcode }
+        where: { business_id, barcode: targetBarcode, is_active: true }
       });
       if (existingWithBarcode) {
         const err = new Error(`Barcode '${targetBarcode}' is already registered with product '${existingWithBarcode.name}'.`);
@@ -226,7 +226,7 @@ const createProduct = async (business_id, user_id, data) => {
         throw err;
       }
       const existingVarWithBarcode = await tx.product_variants.findFirst({
-        where: { barcode: targetBarcode, products: { business_id } },
+        where: { barcode: targetBarcode, products: { business_id, is_active: true } },
         include: { products: true }
       });
       if (existingVarWithBarcode) {
@@ -518,11 +518,19 @@ const updateProduct = async (business_id, id, user_id, data) => {
 };
 
 const deleteProduct = async (business_id, id, user_id) => {
-  await prisma.products.updateMany({
-    where: { id, business_id },
-    data: { is_active: false }
+  await prisma.$transaction(async (tx) => {
+    await tx.product_variants.updateMany({
+      where: { product_id: id, products: { business_id } },
+      data: { barcode: null }
+    });
+
+    await tx.products.updateMany({
+      where: { id, business_id },
+      data: { is_active: false, barcode: null }
+    });
   });
-  return { message: 'Product deactivated successfully' };
+
+  return { message: 'Product deactivated and barcode released successfully' };
 };
 
 const getVariantsByProductId = async (business_id, productId) => {
