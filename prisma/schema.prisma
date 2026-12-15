@@ -331,7 +331,7 @@ model product_variants {
   sale_items            sale_items[]
   stock_transactions    stock_transactions[]
 
-  @@unique([product_id, barcode])
+  @@index([product_id, barcode], map: "idx_product_variants_product_barcode")
   @@unique([product_id, sku])
   @@index([barcode], map: "idx_product_variants_barcode")
   @@index([product_id], map: "idx_product_variants_product")

@@ -331,18 +331,18 @@ const createProduct = async (business_id, user_id, data) => {
 
         usedSkusInBusiness.add(finalSku);
 
-        // Barcode generation: use generated SKU as barcode value if not custom provided
+        // Barcode generation: allow multiple variants of the same product to share a custom/scanned barcode;
+        // only deduplicate when auto-generating from SKU
         let finalBarcode = vData.barcode ? vData.barcode.trim() : null;
         if (!finalBarcode) {
           finalBarcode = finalSku;
-          // Ensure barcode doesn't duplicate
           let barcodeAttempt = 1;
           while (usedBarcodesInBusiness.has(finalBarcode.toUpperCase())) {
             barcodeAttempt++;
             finalBarcode = `${finalSku}-${barcodeAttempt}`;
           }
+          usedBarcodesInBusiness.add(finalBarcode.toUpperCase());
         }
-        usedBarcodesInBusiness.add(finalBarcode.toUpperCase());
 
         const initVStock = parseFloat(vData.opening_stock || 0);
         const variant = await tx.product_variants.create({
@@ -518,19 +518,51 @@ const updateProduct = async (business_id, id, user_id, data) => {
 };
 
 const deleteProduct = async (business_id, id, user_id) => {
-  await prisma.$transaction(async (tx) => {
-    await tx.product_variants.updateMany({
-      where: { product_id: id, products: { business_id } },
-      data: { barcode: null }
-    });
+  const existing = await prisma.products.findFirst({
+    where: { id, business_id },
+    select: { id: true }
+  });
+  if (!existing) {
+    const err = new Error('Product not found');
+    err.statusCode = 404;
+    throw err;
+  }
 
-    await tx.products.updateMany({
-      where: { id, business_id },
-      data: { is_active: false, barcode: null }
-    });
+  let permanentlyDeleted = false;
+
+  await prisma.$transaction(async (tx) => {
+    const [saleRef, purchaseRef, quotationRef] = await Promise.all([
+      tx.sale_items.count({ where: { product_id: id } }),
+      tx.purchase_items.count({ where: { product_id: id } }),
+      tx.quotation_items.count({ where: { product_id: id } })
+    ]);
+
+    const hasHistory = saleRef > 0 || purchaseRef > 0 || quotationRef > 0;
+
+    if (!hasHistory) {
+      await tx.product_stock.deleteMany({ where: { product_id: id } });
+      await tx.stock_transactions.deleteMany({ where: { product_id: id } });
+      await tx.product_variants.deleteMany({ where: { product_id: id } });
+      await tx.products.deleteMany({ where: { id, business_id } });
+      permanentlyDeleted = true;
+    } else {
+      await tx.product_variants.updateMany({
+        where: { product_id: id, products: { business_id } },
+        data: { barcode: null }
+      });
+
+      await tx.products.updateMany({
+        where: { id, business_id },
+        data: { is_active: false, barcode: null }
+      });
+    }
   });
 
-  return { message: 'Product deactivated and barcode released successfully' };
+  return {
+    message: permanentlyDeleted
+      ? 'Product permanently deleted and barcode released successfully'
+      : 'Product deactivated and barcode released (historical transactions preserved)'
+  };
 };
 
 const getVariantsByProductId = async (business_id, productId) => {
