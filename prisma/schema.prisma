@@ -79,7 +79,6 @@ model products {
   sale_items            sale_items[]
   stock_transactions    stock_transactions[]
 
-  @@index([business_id, barcode], map: "idx_products_business_barcode")
   @@unique([business_id, sku])
   @@index([barcode], map: "idx_products_barcode")
   @@index([business_id], map: "idx_products_business")

@@ -18,6 +18,14 @@ const createCategory = async (req, res, next) => {
   } catch (error) { next(error); }
 };
 
+const updateCategory = async (req, res, next) => {
+  try {
+    const data = categorySchema.parse(req.body);
+    const category = await masterService.updateCategory(req.user.business_id, req.params.id, data);
+    return sendSuccess(res, 'Category updated', category);
+  } catch (error) { next(error); }
+};
+
 // Brands
 const getBrands = async (req, res, next) => {
   try {
@@ -95,7 +103,7 @@ const deleteSize = async (req, res, next) => {
 };
 
 module.exports = {
-  getCategories, createCategory, deleteCategory,
+  getCategories, createCategory, updateCategory, deleteCategory,
   getBrands, createBrand, deleteBrand,
   getColors, createColor, deleteColor,
   getSizes, createSize, deleteSize

@@ -33,6 +33,18 @@ const createCategory = async (business_id, data) => {
   return result;
 };
 
+const updateCategory = async (business_id, id, data) => {
+  await prisma.categories.updateMany({
+    where: { id, business_id, is_active: true },
+    data: {
+      name: data.name,
+      description: data.description || null
+    }
+  });
+  memoryCache.invalidate(business_id, 'categories');
+  return prisma.categories.findFirst({ where: { id, business_id } });
+};
+
 // --- BRANDS ---
 const getBrands = async (business_id) => {
   const cached = memoryCache.get(business_id, 'brands');
@@ -173,7 +185,7 @@ const getTaxRates = async () => {
 };
 
 module.exports = {
-  getCategories, createCategory, deleteCategory,
+  getCategories, createCategory, updateCategory, deleteCategory,
   getBrands, createBrand, deleteBrand,
   getColors, createColor, deleteColor,
   getSizes, createSize, deleteSize,

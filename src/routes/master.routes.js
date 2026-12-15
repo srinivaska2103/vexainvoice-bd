@@ -9,6 +9,7 @@ router.use(authenticate);
 // Categories
 router.get('/categories', masterController.getCategories);
 router.post('/categories', authorize('ADMIN', 'MANAGER', 'STOCK_STAFF'), masterController.createCategory);
+router.put('/categories/:id', authorize('ADMIN', 'MANAGER', 'STOCK_STAFF'), masterController.updateCategory);
 router.delete('/categories/:id', authorize('ADMIN', 'MANAGER', 'STOCK_STAFF'), masterController.deleteCategory);
 
 // Brands
